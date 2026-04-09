@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jara Tech: City Combat 2026</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; color: #0f0;
+            background: rgba(0,0,0,0.7); padding: 15px; border: 2px solid #0f0;
+            pointer-events: none;
+        }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px; border: 2px solid white;
+            border-radius: 50%; transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        KILLS: <span id="kills">0</span> / 50<br>
+        HEALTH: <span id="health">100</span>%
+    </div>
+    <div id="crosshair">+</div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x111111);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const light = new THREE.PointLight(0xffffff, 500, 100);
+        light.position.set(0, 10, 0);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // --- WORLD ---
+        const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshPhongMaterial({ color: 0x222222 }));
+        ground.rotation.x = -Math.PI / 2;
+        scene.add(ground);
+
+        // --- PLAYER ---
+        const player = new THREE.Group();
+        player.position.y = 1;
+        scene.add(player);
+        
+        let playerHealth = 100;
+        let killCount = 0;
+
+        // --- ENEMIES & BULLETS ---
+        const enemies = [];
+        const bullets = [];
+        const enemyBullets = [];
+
+        function spawnEnemy() {
+            const geo = new THREE.BoxGeometry(1, 2, 1);
+            const mat = new THREE.MeshPhongMaterial({ color: 0x00ff00 });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(Math.random() * 100 - 50, 1, Math.random() * 100 - 50);
+            scene.add(mesh);
+            enemies.push({ mesh, lastShot: 0 });
+        }
+
+        for(let i=0; i<50; i++) spawnEnemy();
+
+        // --- CONTROLS ---
+        const keys = {};
+        window.addEventListener('keydown', (e) => keys[e.code] = true);
+        window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+        window.addEventListener('mousedown', () => {
+            const bGeo = new THREE.SphereGeometry(0.1);
+            const bMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+            const bMesh = new THREE.Mesh(bGeo, bMat);
+            
+            bMesh.position.copy(player.position);
+            const direction = new THREE.Vector3(0, 0, 1).applyQuaternion(player.quaternion);
+            bullets.push({ mesh: bMesh, dir: direction });
+            scene.add(bMesh);
+        });
+
+        function update() {
+            if (playerHealth <= 0) {
+                alert("GAME OVER! You were killed.");
+                location.reload();
+                return;
+            }
+
+            // Move Player
+            if (keys['KeyW']) player.translateZ(0.15);
+            if (keys['KeyS']) player.translateZ(-0.15);
+            if (keys['KeyA']) player.rotation.y += 0.05;
+            if (keys['KeyD']) player.rotation.y -= 0.05;
+
+            // Update Bullets
+            bullets.forEach((b, index) => {
+                b.mesh.position.addScaledVector(b.dir, 0.5);
+                enemies.forEach((en, eIdx) => {
+                    if (b.mesh.position.distanceTo(en.mesh.position) < 1.5) {
+                        scene.remove(en.mesh);
+                        enemies.splice(eIdx, 1);
+                        scene.remove(b.mesh);
+                        bullets.splice(index, 1);
+                        killCount++;
+                        document.getElementById('kills').innerText = killCount;
+                        if(killCount >= 50) alert("MISSION COMPLETE: CITY SECURED!");
+                    }
+                });
+            });
+
+            // Enemy AI (Follow and Shoot)
+            enemies.forEach(en => {
+                en.mesh.lookAt(player.position);
+                const dist = en.mesh.position.distanceTo(player.position);
+                
+                if (dist > 5) en.mesh.translateZ(0.03); // Chase
+
+                // Enemy Shooting logic
+                if (Date.now() - en.lastShot > 2000 && dist < 20) {
+                    const ebGeo = new THREE.SphereGeometry(0.1);
+                    const ebMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+                    const ebMesh = new THREE.Mesh(ebGeo, ebMat);
+                    ebMesh.position.copy(en.mesh.position);
+                    const dir = new THREE.Vector3().subVectors(player.position, en.mesh.position).normalize();
+                    enemyBullets.push({ mesh: ebMesh, dir: dir });
+                    scene.add(ebMesh);
+                    en.lastShot = Date.now();
+                }
+            });
+
+            // Update Enemy Bullets
+            enemyBullets.forEach((eb, index) => {
+                eb.mesh.position.addScaledVector(eb.dir, 0.2);
+                if (eb.mesh.position.distanceTo(player.position) < 1) {
+                    playerHealth -= 10;
+                    document.getElementById('health').innerText = playerHealth;
+                    scene.remove(eb.mesh);
+                    enemyBullets.splice(index, 1);
+                }
+            });
+
+            // Camera follow
+            const offset = new THREE.Vector3(0, 3, -7).applyQuaternion(player.quaternion);
+            camera.position.copy(player.position).add(offset);
+            camera.lookAt(player.position);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            update();
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
